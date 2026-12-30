@@ -1,0 +1,12 @@
+{
+  "name": "inwentarz-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --check public/firebase.js && node --check public/main.js && node --test",
+    "podglad": "node tests/podglad.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "31.3.0"
+  }
+}
