@@ -1,6 +1,10 @@
 // „Co nowego” – nową wersję dopisuj na górze, przy każdym wydaniu.
 export const VERSIONS = [
   {
+    version: "0.2.1",
+    changes: ["Więcej kategorii do wyboru, m.in. elektronarzędzia, klucze, silikony, spreje i zaprawy."],
+  },
+  {
     version: "0.2",
     changes: [
       "Miejsca, skrzynie z kodami i rzeczy ze zdjęciem, ilością i kategorią.",

@@ -22,7 +22,12 @@ export const MOVES = { ADDED: "added", MOVED: "moved", QUANTITY: "quantity", DEL
 
 export const UNITS = ["szt.", "m", "l", "kg", "opak."];
 export const CATEGORIES = [
-  "Narzędzia", "Elektryka", "Śruby i mocowania", "Malowanie", "Hydraulika", "Ogród", "Sezonowe", "Sport", "Dom",
+  "Narzędzia", "Elektronarzędzia", "Klucze i nasadki", "Wkrętaki i bity", "Szczypce i cęgi",
+  "Wiertła, tarcze i ścierne", "Pomiarowe",
+  "Silikony, kleje i pianki", "Spreje i smary", "Zaprawy i gipsy", "Taśmy i folie", "Izolacja i wygłuszenie",
+  "Malowanie", "Drewno i płyty",
+  "Elektryka", "Oświetlenie i baterie", "Hydraulika", "Śruby i mocowania",
+  "BHP i ochrona", "Środki czystości", "Ogród", "Sezonowe", "Sport", "Dom", "Inne",
 ];
 export const MAX_MEMBERS = 10;
 
