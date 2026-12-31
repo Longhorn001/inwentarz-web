@@ -27,6 +27,8 @@ export const CATEGORIES = [
   "Silikony, kleje i pianki", "Spreje i smary", "Zaprawy i gipsy", "Taśmy i folie", "Izolacja i wygłuszenie",
   "Malowanie", "Drewno i płyty",
   "Elektryka", "Oświetlenie i baterie", "Hydraulika", "Śruby i mocowania",
+  "Garnki i patelnie", "Miski i pojemniki", "Naczynia i sztućce", "Przybory kuchenne", "AGD",
+  "Ubrania", "Buty", "Pościel i ręczniki", "Pranie i prasowanie", "Torby i walizki", "Dekoracje",
   "BHP i ochrona", "Środki czystości", "Ogród", "Sezonowe", "Sport", "Dom", "Inne",
 ];
 export const MAX_MEMBERS = 10;

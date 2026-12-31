@@ -1,6 +1,10 @@
 // „Co nowego” – nową wersję dopisuj na górze, przy każdym wydaniu.
 export const VERSIONS = [
   {
+    version: "0.2.2",
+    changes: ["Kategorie domowe, m.in. garnki, miski, AGD, ubrania, buty i pościel."],
+  },
+  {
     version: "0.2.1",
     changes: ["Więcej kategorii do wyboru, m.in. elektronarzędzia, klucze, silikony, spreje i zaprawy."],
   },
