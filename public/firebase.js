@@ -4,11 +4,14 @@ import {
   getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut as fbSignOut,
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 import {
-  collection, doc, initializeFirestore, onSnapshot, persistentLocalCache, persistentMultipleTabManager,
-  query, serverTimestamp, setDoc, where,
+  arrayRemove, arrayUnion, Bytes, collection, doc, getDoc, getDocFromCache, increment, initializeFirestore, onSnapshot,
+  persistentLocalCache, persistentMultipleTabManager, query, serverTimestamp, setDoc, updateDoc, where, writeBatch,
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 import { firebaseConfig } from "./config.js";
-import { DEFAULT_HOUSEHOLD_NAME, FIELDS, householdFrom, normalizeEmail } from "./model.js";
+import { NOW } from "./logika.js";
+import {
+  boxFrom, COLLECTIONS, DEFAULT_HOUSEHOLD_NAME, FIELDS, historyFrom, householdFrom, itemFrom, locationFrom, normalizeEmail,
+} from "./model.js";
 
 if (!firebaseConfig.apiKey) throw new Error("Brak konfiguracji Firebase w pliku config.js");
 
@@ -42,3 +45,73 @@ export const createHousehold = (user) => setDoc(doc(db, FIELDS.HOUSEHOLDS, user.
   [FIELDS.MEMBER_EMAILS]: [normalizeEmail(user.email)],
   [FIELDS.CREATED_AT]: serverTimestamp(),
 });
+
+const setMembers = (householdId, change) =>
+  updateDoc(doc(db, FIELDS.HOUSEHOLDS, householdId), { [FIELDS.MEMBER_EMAILS]: change });
+export const addMember = (householdId, email) => setMembers(householdId, arrayUnion(normalizeEmail(email)));
+export const removeMember = (householdId, email) => setMembers(householdId, arrayRemove(email));
+
+const inside = (householdId, col) => collection(db, FIELDS.HOUSEHOLDS, householdId, col);
+export const newId = () => doc(collection(db, FIELDS.HOUSEHOLDS)).id;
+
+/** Miejsca, skrzynie i rzeczy na żywo; pierwszy wynik dopiero, gdy są wszystkie trzy. */
+export function listenStorage(householdId, onData, onError) {
+  const parts = {};
+  const listen = (key, from) => onSnapshot(inside(householdId, key), { includeMetadataChanges: true }, (snap) => {
+    parts[key] = { list: snap.docs.map((d) => from(d.id, d.data({ serverTimestamps: "estimate" }))), meta: snap.metadata };
+    const all = Object.values(parts);
+    if (all.length < 3) return;
+    onData({
+      locations: parts.locations.list,
+      boxes: parts.boxes.list,
+      items: parts.items.list,
+      fromCache: all.some((p) => p.meta.fromCache),
+      pending: all.some((p) => p.meta.hasPendingWrites),
+    });
+  }, onError);
+  const stops = [
+    listen(COLLECTIONS.LOCATIONS, locationFrom),
+    listen(COLLECTIONS.BOXES, boxFrom),
+    listen(COLLECTIONS.ITEMS, itemFrom),
+  ];
+  return () => stops.forEach((stop) => stop());
+}
+
+export const listenHistory = (householdId, itemId, onData, onError) => onSnapshot(
+  query(inside(householdId, COLLECTIONS.HISTORY), where("itemId", "==", itemId)),
+  (snap) => onData(snap.docs.map((d) => historyFrom(d.id, d.data({ serverTimestamps: "estimate" })))),
+  onError,
+);
+
+/** Miniatura jako adres data: albo `null`. Id jest niezmienne, więc pamięć lokalna zawsze wystarcza. */
+export async function loadThumb(householdId, photoId) {
+  const ref = doc(inside(householdId, COLLECTIONS.THUMBS), photoId);
+  const snap = await getDocFromCache(ref).then((s) => (s.exists() ? s : getDoc(ref)), () => getDoc(ref));
+  const bytes = snap.data()?.data;
+  return bytes ? `data:image/jpeg;base64,${bytes.toBase64()}` : null;
+}
+
+function encode(value) {
+  if (value === NOW) return serverTimestamp();
+  if (value?.inc !== undefined) return increment(value.inc);
+  if (value?.jpeg !== undefined) return Bytes.fromBase64String(value.jpeg);
+  return value;
+}
+
+/**
+ * Zapisy z logika.js w paczkach (limit Firestore to 500). Bez sieci czekają w kolejce,
+ * a obietnica kończy się dopiero po potwierdzeniu serwera – ekran nie może na nią czekać.
+ */
+export async function commit(householdId, writes) {
+  const packs = [];
+  for (let i = 0; i < writes.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const { op, col, id, data } of writes.slice(i, i + 400)) {
+      const ref = doc(inside(householdId, col), id);
+      if (op === "delete") batch.delete(ref);
+      else batch[op](ref, Object.fromEntries(Object.entries(data).map(([k, v]) => [k, encode(v)])));
+    }
+    packs.push(batch.commit());
+  }
+  await Promise.all(packs);
+}

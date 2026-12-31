@@ -1,4 +1,5 @@
-import { h, start } from "./app.js";
+import { start } from "./app.js";
+import { h } from "./dom.js";
 
 const root = document.getElementById("root");
 try {

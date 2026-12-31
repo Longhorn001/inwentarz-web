@@ -1,25 +1,15 @@
+import { h } from "./dom.js";
+import { createStorage } from "./magazyn.js";
 import { chooseScreen } from "./model.js";
-import { VERSIONS } from "./nowosci.js";
 
 const KEY_CHOSEN = "householdId";
-
-/** Tworzy element DOM; tekst zawsze jako węzeł tekstowy (bez wstrzykiwania HTML), puste dzieci pomija. */
-export function h(tag, attrs = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else el.setAttribute(k, v === true ? "" : v);
-  }
-  el.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
-  return el;
-}
 
 /** data – funkcje z firebase.js albo atrapa; root – element strony; storage – localStorage. */
 export function start(data, root, storage) {
   const fresh = () => ({ ready: true, user: null, snapshot: null, listenError: null, busy: false, actionError: null });
   let state = { ...fresh(), ready: false };
   let unsubscribe = null;
+  let home = null; // otwarty magazyn żyje między odświeżeniami, żeby nie gubić wpisywanego tekstu
 
   const set = (patch) => { state = { ...state, ...patch }; render(); };
   const reason = (e) => e?.message || String(e);
@@ -79,23 +69,17 @@ export function start(data, root, storage) {
       button("Spróbuj ponownie", retry, "primary"),
       signOutButton(),
     ),
-    home: ({ household }) => h("div", {},
-      h("header", {}, h("strong", {}, "Inwentarz"), signOutButton()),
-      h("main", { class: "page" },
-        h("h1", {}, household.name),
-        state.snapshot.fromCache && h("p", { class: "muted" }, "Offline – dane z pamięci przeglądarki"),
-        h("section", {},
-          h("h2", {}, "Magazyn jest pusty"),
-          h("p", {}, "Miejsca, skrzynie i rzeczy pojawią się w następnym wydaniu.")),
-        h("section", {},
-          h("h2", {}, "Dostęp mają"),
-          h("ul", {}, household.memberEmails.map((e) => h("li", {}, e)))),
-        h("section", {},
-          h("h2", {}, `Co nowego w ${VERSIONS[0].version}`),
-          h("ul", {}, VERSIONS[0].changes.map((c) => h("li", {}, c)))),
-        error("Nie udało się", state.actionError),
-        h("p", { class: "muted" }, `Wersja ${VERSIONS[0].version}`))),
   };
+
+  function openHome(household) {
+    if (home?.id !== household.id) {
+      home?.view.destroy();
+      const view = createStorage({ data, householdId: household.id, user: state.user, onSignOut: signOut });
+      home = { id: household.id, view };
+      root.replaceChildren(view.el);
+    }
+    home.view.update({ household, busy: state.busy, error: state.actionError });
+  }
 
   function render() {
     let view;
@@ -111,8 +95,14 @@ export function start(data, root, storage) {
       );
     } else {
       const screen = chooseScreen(state.snapshot, storage.getItem(KEY_CHOSEN), state.listenError);
+      if (screen.view === "home") {
+        openHome(screen.household);
+        return;
+      }
       view = views[screen.view](screen);
     }
+    home?.view.destroy();
+    home = null;
     root.replaceChildren(view);
   }
 

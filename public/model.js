@@ -8,7 +8,57 @@ export const FIELDS = {
   CREATED_AT: "createdAt",
 };
 
+/** Kolekcje w households/{id}/… */
+export const COLLECTIONS = {
+  LOCATIONS: "locations",
+  BOXES: "boxes",
+  ITEMS: "items",
+  THUMBS: "thumbs",
+  HISTORY: "history",
+};
+
+/** Wartości pola `type` w historii. */
+export const MOVES = { ADDED: "added", MOVED: "moved", QUANTITY: "quantity", DELETED: "deleted", RESTORED: "restored" };
+
+export const UNITS = ["szt.", "m", "l", "kg", "opak."];
+export const CATEGORIES = [
+  "Narzędzia", "Elektryka", "Śruby i mocowania", "Malowanie", "Hydraulika", "Ogród", "Sezonowe", "Sport", "Dom",
+];
+export const MAX_MEMBERS = 10;
+
+/** Pola rzeczy, które zmienia formularz. */
+export const ITEM_FIELDS = [
+  "boxId", "name", "category", "quantity", "unit", "tags", "brand", "model", "boughtDate", "price", "notes",
+];
+
 export const DEFAULT_HOUSEHOLD_NAME = "Mój magazyn";
+
+const text = (v) => (typeof v === "string" ? v : "");
+const number = (v, missing) => (typeof v === "number" && Number.isFinite(v) ? v : missing);
+const millis = (v) => (typeof v?.toMillis === "function" ? v.toMillis() : number(v, null));
+
+export const locationFrom = (id, d) => ({
+  id, name: text(d.name), notes: text(d.notes), deleted: d.deleted === true,
+});
+
+export const boxFrom = (id, d) => ({
+  id, locationId: text(d.locationId), code: text(d.code), name: text(d.name), notes: text(d.notes),
+  photo: text(d.photo), deleted: d.deleted === true,
+});
+
+export const itemFrom = (id, d) => ({
+  id, boxId: text(d.boxId), name: text(d.name), category: text(d.category),
+  quantity: number(d.quantity, 1), unit: text(d.unit) || UNITS[0],
+  tags: Array.isArray(d.tags) ? d.tags.filter((t) => typeof t === "string") : [],
+  brand: text(d.brand), model: text(d.model), boughtDate: text(d.boughtDate), price: number(d.price, null),
+  notes: text(d.notes), photo: text(d.photo), deleted: d.deleted === true,
+  updatedAt: millis(d.updatedAt), updatedBy: text(d.updatedBy),
+});
+
+export const historyFrom = (id, d) => ({
+  id, itemId: text(d.itemId), itemName: text(d.itemName), type: text(d.type), fromBox: text(d.fromBox),
+  toBox: text(d.toBox), qty: number(d.qty, 0), by: text(d.by), date: millis(d.date),
+});
 
 /** Brakujące pole dostaje wartość domyślną, żeby starszy dokument nie zepsuł aplikacji. */
 export function householdFrom(id, data) {

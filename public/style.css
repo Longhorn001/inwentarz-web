@@ -33,3 +33,65 @@ header button:focus-visible { outline-color: #f2a93b; }
 
 .muted { color: var(--muted); }
 .error { color: var(--bad); }
+
+/* ---------- magazyn ---------- */
+[hidden] { display: none !important; }
+.page { width: min(1100px, 100%); }
+.content, .notices { display: grid; gap: 16px; }
+.notices:empty { display: none; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row.end { justify-content: flex-end; }
+.grow { flex: 1 1 0; min-width: 120px; }
+button.bad { color: var(--bad); }
+button.tab { background: none; border: 0; border-radius: 0; color: #fff; padding: 8px 12px; border-bottom: 3px solid transparent; }
+button.tab[aria-current] { border-bottom-color: #f2a93b; font-weight: 600; }
+button.name, button.head { background: none; border: 0; border-radius: 4px; padding: 4px 0; text-align: left; font-weight: 600; }
+button.name:hover { text-decoration: underline; }
+button.head { font-size: .9rem; color: var(--muted); white-space: nowrap; }
+
+input, select, textarea { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; width: 100%; min-height: 44px; }
+input[type=checkbox] { width: 20px; height: 20px; min-height: 0; accent-color: var(--accent); }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.field { display: grid; gap: 4px; }
+.field > span:first-child { font-size: .9rem; color: var(--muted); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.warn { color: var(--accent); font-weight: 600; }
+
+table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 16px; }
+th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; }
+tbody tr:last-child td { border-bottom: 0; }
+tr.chosen { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.col-quantity { white-space: nowrap; }
+.bar { background: var(--panel); border-radius: 16px; padding: 8px 16px; position: sticky; top: 8px; z-index: 1; border: 1px solid var(--accent); }
+.thumb { display: block; border-radius: 8px; background: var(--bg); object-fit: cover; }
+.thumb.small { width: 44px; height: 44px; }
+.thumb.big { max-width: 100%; max-height: 320px; object-fit: contain; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
+.card { display: flex; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+ul.plain { list-style: none; padding: 0; }
+ul.plain li { padding: 4px 0; }
+.photo-field { display: grid; gap: 8px; border: 1px dashed var(--line); border-radius: 12px; padding: 12px; }
+.photo-view { display: grid; gap: 8px; }
+.photo-view .thumb.big { max-height: 160px; }
+
+dialog { width: min(560px, calc(100% - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 0; border-radius: 16px; background: var(--panel); color: var(--ink); overflow: auto; }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+.dialog-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 16px; position: sticky; top: 0; background: var(--panel); border-bottom: 1px solid var(--line); z-index: 1; }
+.dialog-head h2 { margin: 0; }
+.dialog-body, .dialog-body form { display: grid; gap: 14px; }
+.dialog-body { padding: 16px; }
+details { display: grid; gap: 14px; }
+summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
+details[open] > :not(summary) { margin-bottom: 12px; }
+.counter button { width: 52px; min-height: 52px; padding: 0; font-size: 1.5rem; }
+.counter strong { min-width: 90px; text-align: center; font-size: 1.3rem; }
+.place { font-size: 1.15rem; font-weight: 600; color: var(--accent); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; }
+
+@media (max-width: 640px) {
+  .col-place, .col-category { display: none; }
+  th, td { padding: 6px; }
+  button.tab { padding: 8px; }
+}
