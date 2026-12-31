@@ -12,6 +12,9 @@ const locations = [{ id: "piwnica", name: "Piwnica" }, { id: "garaz", name: "Gar
 const drill = itemFrom("w", { name: "Wiertło 8 mm", boxId: "b3", quantity: 5, tags: ["beton"], photo: "foto" });
 const paint = itemFrom("f", { name: "Farba biała", boxId: "g1", quantity: 2.5, unit: "l", notes: "do ściany" });
 const items = [drill, paint];
+const board = itemFrom("d", { name: "Deska do prasowania", locationId: "piwnica" });
+const inBox = (boxId) => ({ boxId, locationId: "" });
+const loose = (locationId) => ({ boxId: "", locationId });
 
 let counter;
 const ctx = { by: "jan@example.com", newId: () => `n${++counter}` };
@@ -54,7 +57,7 @@ test("liczby z polskim przecinkiem", () => {
 });
 
 const raw = {
-  boxId: "b3", name: " Wiertło 8 mm ", category: "", quantity: "5", unit: "szt.", tags: "beton, beton ,",
+  boxId: "b3", locationId: "", name: " Wiertło 8 mm ", category: "", quantity: "5", unit: "szt.", tags: "beton, beton ,",
   brand: "", model: "", boughtDate: "", price: "", notes: "",
 };
 test("formularz podaje przyczynę błędu", () => {
@@ -80,7 +83,8 @@ test("nowa rzecz ze zdjęciem: miniatura, wpis i historia w jednej paczce", () =
   assert.equal(writes[1].data.photo, "n1");
   assert.equal(writes[1].data.quantity, 5);
   assert.deepEqual(writes[2].data, {
-    itemId: "n2", itemName: "Wiertło 8 mm", type: "added", fromBox: "", toBox: "b3", qty: 5, by: ctx.by, date: NOW,
+    itemId: "n2", itemName: "Wiertło 8 mm", type: "added", fromBox: "", toBox: "b3",
+    fromLocation: "", toLocation: "", qty: 5, by: ctx.by, date: NOW,
   });
 });
 test("zapis bez zmian niczego nie wysyła", () =>
@@ -105,13 +109,13 @@ test("plus i minus dodają różnicę i nie schodzą poniżej zera", () => {
   assert.deepEqual(L.changeQuantity({ ...drill, quantity: -1 }, -1, ctx), []);
 });
 test("przeniesienie pomija rzeczy, które już tam są", () => {
-  const writes = run(() => L.moveItems(items, "g1", ctx));
+  const writes = run(() => L.moveItems(items, inBox("g1"), ctx));
   assert.deepEqual(writes.map((w) => [w.op, w.col]), [["update", "items"], ["set", "history"]]);
   assert.equal(writes[0].id, "w");
   assert.equal(writes[1].data.fromBox, "b3");
 });
 test("część sztuk zakłada nowy wpis i zachowuje sumę", () => {
-  const writes = of(run(() => L.movePart(drill, 2, "g1", ctx, items)), "items");
+  const writes = of(run(() => L.movePart(drill, 2, inBox("g1"), ctx, items)), "items");
   assert.deepEqual(writes[0].data.quantity, inc(-2));
   assert.equal(writes[1].op, "set");
   assert.equal(writes[1].data.quantity, 2);
@@ -120,23 +124,23 @@ test("część sztuk zakłada nowy wpis i zachowuje sumę", () => {
 });
 test("część sztuk dolicza się do takiej samej rzeczy w skrzyni docelowej", () => {
   const twin = { ...drill, id: "w2", boxId: "g1", name: "wiertlo 8 MM" };
-  const writes = of(run(() => L.movePart(drill, 2, "g1", ctx, [...items, twin])), "items");
+  const writes = of(run(() => L.movePart(drill, 2, inBox("g1"), ctx, [...items, twin])), "items");
   assert.deepEqual(writes.map((w) => [w.op, w.id, w.data.quantity]), [["update", "w", inc(-2)], ["update", "w2", inc(2)]]);
 });
 test("wszystkie sztuki przenoszą cały wpis, a zero nic nie robi", () => {
-  assert.deepEqual(of(run(() => L.movePart(drill, 9, "g1", ctx, items)), "items")[0].data, { boxId: "g1", ...touch });
-  assert.deepEqual(L.movePart(drill, 0, "g1", ctx, items), []);
-  assert.deepEqual(L.movePart(drill, 1, "b3", ctx, items), []);
+  assert.deepEqual(of(run(() => L.movePart(drill, 9, inBox("g1"), ctx, items)), "items")[0].data, { ...inBox("g1"), ...touch });
+  assert.deepEqual(L.movePart(drill, 0, inBox("g1"), ctx, items), []);
+  assert.deepEqual(L.movePart(drill, 1, inBox("b3"), ctx, items), []);
 });
 
 test("niepustej skrzyni i miejsca ze skrzyniami nie da się usunąć", () => {
   assert.throws(() => L.trashBox(boxes[0], items, ctx), /nie jest pusta \(wpisów: 1\)/);
-  assert.throws(() => L.trashLocation(locations[0], boxes, ctx), /są skrzynie \(1\)/);
+  assert.throws(() => L.trashLocation(locations[0], boxes, [board], ctx), /skrzynie: 1, rzeczy luzem: 1/);
   assert.equal(L.trashBox(boxes[0], [{ ...drill, deleted: true }], ctx)[0].data.deleted, true);
 });
 test("przywrócona rzecz nie wraca do usuniętej skrzyni", () => {
-  assert.equal(run(() => L.restoreItem(drill, boxes, ctx))[0].data.boxId, "b3");
-  assert.equal(run(() => L.restoreItem(drill, [{ ...boxes[0], deleted: true }], ctx))[0].data.boxId, "");
+  assert.equal(run(() => L.restoreItem(drill, boxes, locations, ctx))[0].data.boxId, "b3");
+  assert.equal(run(() => L.restoreItem(drill, [{ ...boxes[0], deleted: true }], locations, ctx))[0].data.boxId, "");
   assert.equal(run(() => L.restoreBox(boxes[0], [], ctx))[0].data.locationId, "");
 });
 test("zmiana skrzyni zapisuje tylko zmienione pola", () => {
@@ -145,10 +149,51 @@ test("zmiana skrzyni zapisuje tylko zmienione pola", () => {
   assert.deepEqual(L.saveContainer("boxes", boxes[0], { ...same, code: "B4" }, undefined, ctx)[0].data, { code: "B4", ...touch });
 });
 test("opis historii", () => {
-  const text = (e) => L.historyText({ fromBox: "", toBox: "", qty: 0, ...e }, boxes);
+  const text = (e) => L.historyText({ fromBox: "", toBox: "", fromLocation: "", toLocation: "", qty: 0, ...e }, boxes, locations);
   assert.equal(text({ type: "moved", qty: 2, fromBox: "b3", toBox: "g1" }), "Przeniesiono 2: B3 · Wiertła → G1 · Garaż");
   assert.equal(text({ type: "quantity", qty: -0.5 }), "Ilość −0,5");
-  assert.equal(text({ type: "added", qty: 1 }), "Dodano 1 → Bez skrzyni");
+  assert.equal(text({ type: "added", qty: 1 }), "Dodano 1 → Bez miejsca");
+  assert.equal(text({ type: "moved", qty: 1, fromLocation: "piwnica", toBox: "g1" }), "Przeniesiono 1: Piwnica (luzem) → G1 · Garaż");
+});
+test("rzecz luzem jest znajdowana po miejscu, a skrzynia ma pierwszeństwo", () => {
+  assert.deepEqual(names("piwn", [board, paint]), ["Deska do prasowania"]);
+  const at = (item) => L.whereLabel(L.whereIs(item, boxes, locations));
+  assert.equal(at(board), "Piwnica (luzem)");
+  assert.equal(at({ ...drill, locationId: "garaz" }), "B3 · Wiertła, Piwnica");
+  assert.equal(at({ ...board, locationId: "nie-ma" }), "Bez miejsca");
+});
+test("lista „Gdzie” jest ułożona według miejsc", () => {
+  const extra = [...boxes, boxFrom("x", { code: "X" }), boxFrom("y", { code: "Y", deleted: true })];
+  const options = L.spotOptions(extra, locations);
+  assert.deepEqual(options.map(([, label]) => label), [
+    "Bez miejsca", "Garaż (luzem)", "Garaż › G1 · Garaż", "Piwnica (luzem)", "Piwnica › B3 · Wiertła", "X",
+  ]);
+  assert.deepEqual(options.map(([key]) => L.spotFrom(key))[3], loose("piwnica"));
+  assert.deepEqual(L.spotFrom("b:b3"), inBox("b3"));
+  assert.equal(L.spotKey(L.whereIs(board, boxes, locations)), "l:piwnica");
+});
+test("przenoszenie luzem zapisuje miejsce i czyści skrzynię", () => {
+  const writes = run(() => L.moveItems([drill, board], loose("piwnica"), ctx));
+  assert.deepEqual(of(writes, "items"), [{ op: "update", col: "items", id: "w", data: { ...loose("piwnica"), ...touch } }]);
+  const { fromBox, toBox, fromLocation, toLocation } = of(writes, "history")[0].data;
+  assert.deepEqual([fromBox, toBox, fromLocation, toLocation], ["b3", "", "", "piwnica"]);
+});
+test("część sztuk luzem dolicza się tylko w tym samym miejscu", () => {
+  const many = { ...board, quantity: 3 };
+  const twin = { ...board, id: "d2", locationId: "garaz" };
+  const move = (list) => of(run(() => L.movePart(many, 1, loose("garaz"), ctx, list)), "items").map((w) => w.op);
+  assert.deepEqual(move([many, twin]), ["update", "update"]);
+  assert.deepEqual(move([many]), ["update", "set"]);
+});
+test("zmiana miejsca w formularzu trafia do historii", () => {
+  const { id, photo, deleted, updatedAt, updatedBy, ...data } = board;
+  const writes = run(() => L.saveItem(board, { ...data, locationId: "garaz" }, undefined, ctx, items));
+  assert.deepEqual(of(writes, "items")[0].data, { locationId: "garaz", ...touch });
+  assert.equal(of(writes, "history")[0].data.type, "moved");
+});
+test("miejsce o tej samej nazwie nie powstaje drugi raz", () => {
+  assert.equal(L.placeNamed(locations, " PIWNICA ")?.id, "piwnica");
+  assert.equal(L.placeNamed(locations, "Strych"), undefined);
 });
 test("brakujące pola rzeczy dostają wartości domyślne", () => {
   const item = itemFrom("x", {});

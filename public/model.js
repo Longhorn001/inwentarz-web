@@ -35,7 +35,7 @@ export const MAX_MEMBERS = 10;
 
 /** Pola rzeczy, które zmienia formularz. */
 export const ITEM_FIELDS = [
-  "boxId", "name", "category", "quantity", "unit", "tags", "brand", "model", "boughtDate", "price", "notes",
+  "boxId", "locationId", "name", "category", "quantity", "unit", "tags", "brand", "model", "boughtDate", "price", "notes",
 ];
 
 export const DEFAULT_HOUSEHOLD_NAME = "Mój magazyn";
@@ -53,8 +53,9 @@ export const boxFrom = (id, d) => ({
   photo: text(d.photo), deleted: d.deleted === true,
 });
 
+/** locationId liczy się tylko wtedy, gdy rzecz nie leży w skrzyni (boxId jest puste). */
 export const itemFrom = (id, d) => ({
-  id, boxId: text(d.boxId), name: text(d.name), category: text(d.category),
+  id, boxId: text(d.boxId), locationId: text(d.locationId), name: text(d.name), category: text(d.category),
   quantity: number(d.quantity, 1), unit: text(d.unit) || UNITS[0],
   tags: Array.isArray(d.tags) ? d.tags.filter((t) => typeof t === "string") : [],
   brand: text(d.brand), model: text(d.model), boughtDate: text(d.boughtDate), price: number(d.price, null),
@@ -64,7 +65,7 @@ export const itemFrom = (id, d) => ({
 
 export const historyFrom = (id, d) => ({
   id, itemId: text(d.itemId), itemName: text(d.itemName), type: text(d.type), fromBox: text(d.fromBox),
-  toBox: text(d.toBox), qty: number(d.qty, 0), by: text(d.by), date: millis(d.date),
+  toBox: text(d.toBox), fromLocation: text(d.fromLocation), toLocation: text(d.toLocation), qty: number(d.qty, 0), by: text(d.by), date: millis(d.date),
 });
 
 /** Brakujące pole dostaje wartość domyślną, żeby starszy dokument nie zepsuł aplikacji. */

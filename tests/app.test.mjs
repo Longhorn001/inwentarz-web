@@ -79,7 +79,7 @@ test("miejsce, skrzynia z ostrzeżeniem o kodzie i rzecz", async () => {
   await click("Zapisz");
   assert.match(text(), /Wpisz nazwę rzeczy/);
   type(control("Nazwa"), "Wiertło 8 mm");
-  type(control("Skrzynia"), "B3 · Wiertła");
+  type(control("Gdzie"), "Piwnica › B3 · Wiertła");
   type(control("Ilość"), "5");
   await click("Zapisz");
   assert.equal(page.querySelector("dialog"), null);
@@ -107,8 +107,8 @@ test("ilość, przeniesienie części i historia", async () => {
   assert.match(scope().textContent, /Ilość \+1/);
   await click("Przenieś");
   await click("Zapisz");
-  assert.match(text(), /Wybierz skrzynię/);
-  type(control("Dokąd"), "G1 · Zapas");
+  assert.match(text(), /Wybierz miejsce lub skrzynię/);
+  type(control("Dokąd"), "Piwnica › G1 · Zapas");
   type(control("Ile"), "2");
   await click("Zapisz");
   const rows = [...root.querySelectorAll("tbody tr")].map((r) => r.textContent);
@@ -134,7 +134,7 @@ test("zaznaczone rzeczy przenoszą się razem, a pełnej skrzyni nie da się usu
   await click("Rzeczy");
   root.querySelector('[aria-label="Zaznacz wszystkie"]').click();
   await click("Przenieś do…");
-  type(control("Dokąd"), "B3 · Wiertła");
+  type(control("Dokąd"), "Piwnica › B3 · Wiertła");
   await click("Zapisz");
   await click("Skrzynie");
   root.querySelector('[aria-label="Edytuj skrzynię G1 · Zapas"]').click();
@@ -153,6 +153,35 @@ test("kosz i przywracanie", async () => {
   await click("Przywróć");
   await click("Rzeczy");
   assert.equal(names().length, 2);
+});
+
+test("rzecz luzem w nowym miejscu, dodanym w formularzu", async () => {
+  await click("Dodaj rzecz");
+  type(control("Nazwa"), "Deska do prasowania");
+  await click("+ Nowe miejsce");
+  await click("Dodaj miejsce");
+  assert.match(text(), /Wpisz nazwę miejsca/);
+  type(page.querySelector('[aria-label="Nazwa nowego miejsca"]'), "Strych");
+  await click("Dodaj miejsce");
+  assert.equal(control("Nazwa").value, "Deska do prasowania");
+  await click("Zapisz");
+  search("strych");
+  assert.deepEqual(names(), ["Deska do prasowania"]);
+  assert.match(text(), /Strych \(luzem\)/);
+  search("");
+
+  await click("Skrzynie");
+  root.querySelector('[aria-label="Edytuj miejsce Strych"]').click();
+  await click("Do kosza");
+  assert.match(scope().textContent, /rzeczy luzem: 1/);
+  await click("Zamknij");
+  root.querySelector('[aria-label="Pokaż rzeczy luzem: Strych"]').click();
+  assert.deepEqual(names(), ["Deska do prasowania"]);
+  await click("Dodaj rzecz");
+  assert.equal(control("Gdzie").selectedOptions[0].textContent, "Strych (luzem)");
+  await click("Zamknij");
+  await click("Pokaż wszystkie");
+  assert.equal(names().length, 3);
 });
 
 test("bez sieci zapis jest widoczny od razu, a formularz się zamyka", async () => {
@@ -182,7 +211,7 @@ test("odmowa zapisu i odczytu jest widoczna z przyczyną", async () => {
 
 test("domownicy i wersja", async () => {
   await click("Magazyn");
-  assert.match(text(), /Wersja 0\.2/);
+  assert.match(text(), /Wersja 0\.3/);
   const field = root.querySelector("input[type=email]");
   field.value = "ola";
   await click("Dodaj domownika");

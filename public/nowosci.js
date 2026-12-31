@@ -1,6 +1,14 @@
 // „Co nowego” – nową wersję dopisuj na górze, przy każdym wydaniu.
 export const VERSIONS = [
   {
+    version: "0.3",
+    changes: [
+      "Rzecz może leżeć luzem w miejscu, np. w piwnicy, bez skrzyni.",
+      "Nowe miejsce dodasz w trakcie dodawania albo przenoszenia rzeczy.",
+      "Przy każdym miejscu widać, ile rzeczy leży tam luzem.",
+    ],
+  },
+  {
     version: "0.2.2",
     changes: ["Kategorie domowe, m.in. garnki, miski, AGD, ubrania, buty i pościel."],
   },

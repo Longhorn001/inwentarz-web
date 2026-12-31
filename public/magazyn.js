@@ -33,13 +33,13 @@ export function createStorage({ data, householdId, user, onSignOut }) {
   let stop = null;
   let dialog = null;
   let tab = "items";
-  let boxFilter = null; // null – wszystko, "" – bez skrzyni
+  let spotFilter = null; // null – wszystko, poza tym klucz z L.spotKey
   let sort = null; // null – kolejność wyszukiwarki
   const selected = new Set();
 
-  const boxOf = (id) => storage.boxes.find((b) => b.id === id && !b.deleted);
-  const placeOf = (box) => storage.locations.find((l) => l.id === box?.locationId && !l.deleted);
-  const boxOptions = () => [["", "Bez skrzyni"], ...active(storage.boxes).sort(byLabel).map((b) => [b.id, L.boxLabel(b)])];
+  const where = (item) => L.whereIs(item, storage.boxes, storage.locations);
+  const placeOf = (box) => storage.locations.find((l) => l.id === box.locationId && !l.deleted);
+  const spotOptions = () => L.spotOptions(storage.boxes, storage.locations);
 
   const notice = (text) => { message = text; render(); };
   /** Przygotowuje i wysyła zapis. Nie czeka na serwer: bez sieci zapis stoi w kolejce, a ekran już go widzi. */
@@ -185,9 +185,41 @@ export function createStorage({ data, householdId, user, onSignOut }) {
     }, { dirty: () => changed });
   }
 
-  function openItemForm(item, boxId = "") {
+  /** Lista „Gdzie” z możliwością dodania miejsca bez wychodzenia z formularza. */
+  function spotField(label, options, value) {
+    const list = select(options, value);
+    const name = h("input", { type: "text", placeholder: "np. Strych", "aria-label": "Nazwa nowego miejsca" });
+    const problem = h("span", { class: "error", role: "alert" });
+    const add = () => {
+      problem.textContent = "";
+      if (!name.value.trim()) { problem.textContent = "Wpisz nazwę miejsca"; return; }
+      let id = L.placeNamed(storage.locations, name.value)?.id;
+      if (!id) {
+        const form = { name: name.value.trim(), notes: "" };
+        const saved = save(() => {
+          const writes = L.saveContainer(COLLECTIONS.LOCATIONS, null, form, undefined, ctx);
+          id = writes[0].id;
+          return writes;
+        });
+        if (!saved) { problem.textContent = message; return; }
+      }
+      const key = `l:${id}`;
+      if (![...list.options].some((o) => o.value === key)) {
+        list.append(h("option", { value: key }, `${name.value.trim()} (luzem)`));
+      }
+      list.value = key;
+      name.value = "";
+      extra.hidden = true;
+    };
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+    const extra = h("div", { hidden: true }, h("div", { class: "row" }, h("div", { class: "grow" }, name), button("Dodaj miejsce", add)), problem);
+    const more = button("+ Nowe miejsce", () => { extra.hidden = !extra.hidden; if (!extra.hidden) name.focus(); }, "link");
+    return { list, nodes: [field(label, list), h("div", {}, more, extra)] };
+  }
+
+  function openItemForm(item, spot = "") {
     const start = item ?? {
-      boxId, name: "", category: "", quantity: 1, unit: UNITS[0], tags: [], brand: "", model: "", boughtDate: "",
+      ...L.spotFrom(spot), name: "", category: "", quantity: 1, unit: UNITS[0], tags: [], brand: "", model: "", boughtDate: "",
       price: null, notes: "", photo: "",
     };
     openForm(item ? "Edytuj rzecz" : "Nowa rzecz", () => {
@@ -196,7 +228,6 @@ export function createStorage({ data, householdId, user, onSignOut }) {
       const units = [...new Set([...UNITS, start.unit])];
       const f = {
         name: input(start.name, { required: true, autofocus: true, autocomplete: "off" }),
-        boxId: select(boxOptions(), boxOf(start.boxId) ? start.boxId : ""),
         quantity: input(L.formatNumber(start.quantity), { inputmode: "decimal" }),
         unit: select(units.map((u) => [u, u]), start.unit),
         category: input(start.category, { list: "categories" }),
@@ -207,13 +238,14 @@ export function createStorage({ data, householdId, user, onSignOut }) {
         tags: input(start.tags.join(", ")),
         notes: h("textarea", { rows: "3" }, start.notes),
       };
+      const place = spotField("Gdzie", spotOptions(), L.spotKey(where(start)));
       const picture = photoField(start.photo);
       const extra = start.brand || start.model || start.boughtDate || start.price !== null || start.tags.length || start.notes;
       return {
         photo: picture,
         nodes: [
           field("Nazwa", f.name),
-          field("Skrzynia", f.boxId),
+          place.nodes,
           h("div", { class: "pair" }, field("Ilość", f.quantity), field("Jednostka", f.unit)),
           field("Kategoria", f.category),
           h("datalist", { id: "categories" }, categories.map((c) => h("option", { value: c }))),
@@ -225,7 +257,8 @@ export function createStorage({ data, householdId, user, onSignOut }) {
             field("Notatki", f.notes)),
         ],
         submit: async () => {
-          const { form, error } = L.readItemForm(Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value])));
+          const raw = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value]));
+          const { form, error } = L.readItemForm({ ...raw, ...L.spotFrom(place.list.value) });
           if (error) return error;
           const newPhoto = await picture.value();
           return save(() => L.saveItem(item, form, newPhoto, ctx, storage.items)) ? null : message;
@@ -278,7 +311,7 @@ export function createStorage({ data, householdId, user, onSignOut }) {
           if (!form.name) return "Wpisz nazwę miejsca";
           return save(() => L.saveContainer(COLLECTIONS.LOCATIONS, location, form, undefined, ctx)) ? null : message;
         },
-        remove: location && (() => save(() => L.trashLocation(location, storage.boxes, ctx))),
+        remove: location && (() => save(() => L.trashLocation(location, storage.boxes, storage.items, ctx))),
       };
     });
   }
@@ -286,19 +319,20 @@ export function createStorage({ data, householdId, user, onSignOut }) {
   function openMove(items) {
     const single = items.length === 1 ? items[0] : null;
     openForm(single ? `Przenieś: ${single.name}` : `Przenieś rzeczy (${items.length})`, () => {
-      const target = select([["-", "Wybierz skrzynię…"], ...boxOptions()], "-");
+      const target = spotField("Dokąd", [["-", "Wybierz miejsce lub skrzynię…"], ...spotOptions()], "-");
       const qty = h("input", { type: "text", inputmode: "decimal" });
       if (single) qty.value = L.formatNumber(single.quantity);
       return {
-        nodes: [field("Dokąd", target), single && field(`Ile (z ${amount(single)})`, qty)],
+        nodes: [target.nodes, single && field(`Ile (z ${amount(single)})`, qty)],
         submit: async () => {
-          if (target.value === "-") return "Wybierz skrzynię";
+          if (target.list.value === "-") return "Wybierz miejsce lub skrzynię";
+          const spot = L.spotFrom(target.list.value);
           const now = storage.items.filter((i) => !i.deleted && items.some((x) => x.id === i.id));
-          if (!single) return save(() => L.moveItems(now, target.value, ctx)) ? null : message;
+          if (!single) return save(() => L.moveItems(now, spot, ctx)) ? null : message;
           const count = L.parseNumber(qty.value);
           if (!count) return `Ilość „${qty.value}” nie jest liczbą większą od zera`;
           if (!now.length) return "Tej rzeczy już nie ma w magazynie";
-          return save(() => L.movePart(now[0], count, target.value, ctx, storage.items)) ? null : message;
+          return save(() => L.movePart(now[0], count, spot, ctx, storage.items)) ? null : message;
         },
       };
     });
@@ -311,12 +345,11 @@ export function createStorage({ data, householdId, user, onSignOut }) {
     open("Szczegóły", (close) => {
       const item = storage.items.find((i) => i.id === id && !i.deleted);
       if (!item) return h("p", {}, "Tej rzeczy już nie ma w magazynie.");
-      const box = boxOf(item.boxId);
       const detail = (label, value) => value && [h("dt", {}, label), h("dd", {}, value)];
       return [
         photo(item.photo, "big"),
         h("h1", {}, item.name),
-        h("p", { class: "place" }, [L.boxLabel(box), placeOf(box)?.name].filter(Boolean).join(", ")),
+        h("p", { class: "place" }, L.whereLabel(where(item))),
         h("div", { class: "row counter" },
           button("−", () => save(() => L.changeQuantity(item, -1, ctx)), "", { "aria-label": "Zmniejsz ilość", "data-key": "minus", disabled: item.quantity <= 0 }),
           h("strong", {}, amount(item)),
@@ -333,7 +366,7 @@ export function createStorage({ data, householdId, user, onSignOut }) {
         historyError ? h("p", { class: "error" }, `Nie udało się odczytać historii: ${historyError}`)
           : !entries ? h("p", { class: "muted" }, "Wczytuję…")
             : h("ul", { class: "history" }, entries.map((e) =>
-              h("li", {}, L.historyText(e, storage.boxes), h("span", { class: "muted" }, ` ${when(e.date)}, ${e.by}`)))),
+              h("li", {}, L.historyText(e, storage.boxes, storage.locations), h("span", { class: "muted" }, ` ${when(e.date)}, ${e.by}`)))),
       ];
     }, { live: true, onClose: () => unlisten?.() });
     const mine = dialog;
@@ -350,14 +383,14 @@ export function createStorage({ data, householdId, user, onSignOut }) {
   const COLUMNS = [
     ["name", "Nazwa", (i) => i.name],
     ["quantity", "Ilość", (i) => i.quantity],
-    ["box", "Skrzynia", (i) => L.boxLabel(boxOf(i.boxId))],
-    ["place", "Miejsce", (i) => placeOf(boxOf(i.boxId))?.name ?? ""],
+    ["box", "Gdzie", (i) => { const at = where(i); return at.box ? L.boxLabel(at.box) : L.whereLabel(at); }],
+    ["place", "Miejsce", (i) => where(i).place?.name ?? ""],
     ["category", "Kategoria", (i) => i.category],
   ];
 
   function visibleItems() {
-    let list = L.searchItems(storage.items, active(storage.boxes), active(storage.locations), search.value);
-    if (boxFilter !== null) list = list.filter((i) => (boxOf(i.boxId)?.id ?? "") === boxFilter);
+    let list = L.searchItems(storage.items, storage.boxes, storage.locations, search.value);
+    if (spotFilter !== null) list = list.filter((i) => L.spotKey(where(i)) === spotFilter);
     if (sort) {
       const value = COLUMNS.find(([key]) => key === sort.key)[2];
       const compare = (a, b) => (typeof a === "number" ? a - b : L.compareText(a, b));
@@ -369,7 +402,7 @@ export function createStorage({ data, householdId, user, onSignOut }) {
   const search = h("input", {
     type: "search", placeholder: "Czy już to mam? np. wiert 8", "aria-label": "Szukaj rzeczy", oninput: () => render(),
   });
-  const openContents = (id) => { boxFilter = id; search.value = ""; tab = "items"; render(); };
+  const openContents = (key) => { spotFilter = key; search.value = ""; tab = "items"; render(); };
 
   function itemsView() {
     const list = visibleItems();
@@ -378,12 +411,12 @@ export function createStorage({ data, householdId, user, onSignOut }) {
     const sortBy = (key) => { sort = sort?.key !== key ? { key, dir: 1 } : sort.dir === 1 ? { key, dir: -1 } : null; render(); };
     const empty = !active(storage.items).length
       ? h("section", {}, h("h2", {}, "Magazyn jest pusty"),
-        h("p", {}, "Zacznij od miejsca i skrzyni w zakładce „Skrzynie”, a potem dodaj pierwszą rzecz."))
+        h("p", {}, "Zacznij od miejsca i skrzyni w zakładce „Skrzynie” albo od razu dodaj pierwszą rzecz."))
       : h("section", {}, h("h2", {}, "Nic nie pasuje"), h("p", {}, "Tej rzeczy nie ma w magazynie."));
     return [
-      boxFilter !== null && h("div", { class: "row" },
-        h("strong", {}, `Skrzynia: ${L.boxLabel(boxOf(boxFilter))}`),
-        button("Pokaż wszystkie", () => { boxFilter = null; render(); }, "link", { "data-key": "all" })),
+      spotFilter !== null && h("div", { class: "row" },
+        h("strong", {}, L.whereLabel(where(L.spotFrom(spotFilter)))),
+        button("Pokaż wszystkie", () => { spotFilter = null; render(); }, "link", { "data-key": "all" })),
       chosen.length > 0 && h("div", { class: "row bar" },
         h("strong", {}, `Zaznaczone: ${chosen.length}`),
         button("Przenieś do…", () => openMove(chosen), "primary", { "data-key": "bulk-move" }),
@@ -419,20 +452,23 @@ export function createStorage({ data, householdId, user, onSignOut }) {
   function boxesView() {
     const counts = new Map();
     for (const i of active(storage.items)) {
-      const id = boxOf(i.boxId)?.id ?? "";
-      counts.set(id, (counts.get(id) ?? 0) + 1);
+      const key = L.spotKey(where(i));
+      counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     const boxes = active(storage.boxes).sort(byLabel);
     const card = (box) => h("div", { class: "card" },
       photo(box.photo, "small"),
       h("div", { class: "grow" },
-        button(L.boxLabel(box), () => openContents(box.id), "name", { "data-key": `box-${box.id}` }),
-        h("p", { class: "muted" }, `Pozycji: ${counts.get(box.id) ?? 0}${box.notes ? ` · ${box.notes}` : ""}`)),
+        button(L.boxLabel(box), () => openContents(`b:${box.id}`), "name", { "data-key": `box-${box.id}` }),
+        h("p", { class: "muted" }, `Pozycji: ${counts.get(`b:${box.id}`) ?? 0}${box.notes ? ` · ${box.notes}` : ""}`)),
       button("Edytuj", () => openBoxForm(box), "link", { "aria-label": `Edytuj skrzynię ${L.boxLabel(box)}`, "data-key": `edit-${box.id}` }));
     const group = (title, list, location) => h("section", {},
       h("div", { class: "row" }, h("h2", { class: "grow" }, title),
         location && button("Edytuj", () => openLocationForm(location), "link", { "aria-label": `Edytuj miejsce ${title}`, "data-key": `edit-${location.id}` })),
       location?.notes && h("p", { class: "muted" }, location.notes),
+      location && counts.has(`l:${location.id}`) && h("div", { class: "row" },
+        h("span", { class: "grow" }, `Rzeczy luzem: ${counts.get(`l:${location.id}`)}`),
+        button("Pokaż", () => openContents(`l:${location.id}`), "", { "aria-label": `Pokaż rzeczy luzem: ${title}`, "data-key": `loose-${location.id}` })),
       list.length ? h("div", { class: "cards" }, list.map(card)) : h("p", { class: "muted" }, "Nie ma tu jeszcze skrzyń."));
     const orphans = boxes.filter((b) => !placeOf(b));
     return [
@@ -442,7 +478,7 @@ export function createStorage({ data, householdId, user, onSignOut }) {
       active(storage.locations).sort(byName).map((l) => group(l.name, boxes.filter((b) => b.locationId === l.id), l)),
       orphans.length > 0 && group("Bez miejsca", orphans),
       counts.has("") && h("section", {}, h("div", { class: "row" },
-        h("span", { class: "grow" }, `Rzeczy bez skrzyni: ${counts.get("")}`),
+        h("span", { class: "grow" }, `Rzeczy bez miejsca: ${counts.get("")}`),
         button("Pokaż", () => openContents(""), "", { "data-key": "loose" }))),
       !boxes.length && !active(storage.locations).length && h("section", {}, h("h2", {}, "Nie masz jeszcze skrzyń"),
         h("p", {}, "Dodaj miejsce, np. „Piwnica”, a w nim skrzynię z kodem, np. B3.")),
@@ -457,7 +493,7 @@ export function createStorage({ data, householdId, user, onSignOut }) {
           button("Przywróć", () => save(() => restore(x)), "", { "aria-label": `Przywróć: ${label(x)}`, "data-key": `restore-${x.id}` })))));
     };
     const groups = [
-      group("Rzeczy", [...storage.items].sort(byName), (i) => `${i.name}, ${amount(i)}`, (i) => L.restoreItem(i, storage.boxes, ctx)),
+      group("Rzeczy", [...storage.items].sort(byName), (i) => `${i.name}, ${amount(i)}`, (i) => L.restoreItem(i, storage.boxes, storage.locations, ctx)),
       group("Skrzynie", [...storage.boxes].sort(byLabel), L.boxLabel, (b) => L.restoreBox(b, storage.locations, ctx)),
       group("Miejsca", [...storage.locations].sort(byName), (l) => l.name, (l) => L.restoreLocation(l, ctx)),
     ];
@@ -500,7 +536,7 @@ export function createStorage({ data, householdId, user, onSignOut }) {
   const header = h("header");
   const notices = h("div", { class: "notices" });
   const tools = h("div", { class: "row" }, h("div", { class: "grow" }, search),
-    button("Dodaj rzecz", () => storage && openItemForm(null, boxFilter ?? ""), "primary"));
+    button("Dodaj rzecz", () => storage && openItemForm(null, spotFilter ?? ""), "primary"));
   const content = h("div", { class: "content" });
   const el = h("div", {}, header, h("main", { class: "page" }, notices, tools, content));
   const views = { items: itemsView, boxes: boxesView, trash: trashView, more: moreView };

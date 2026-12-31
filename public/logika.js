@@ -36,17 +36,59 @@ export function compareText(a, b) {
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
-export const boxLabel = (box) => (box ? [box.code, box.name].filter(Boolean).join(" · ") : "Bez skrzyni");
+export const boxLabel = (box) => [box.code, box.name].filter(Boolean).join(" · ");
+
+// ---------- gdzie leży rzecz: w skrzyni albo luzem w miejscu ----------
+
+/** Istniejąca skrzynia i miejsce rzeczy. Miejsce rzeczy w skrzyni wynika ze skrzyni. */
+export function whereIs(item, boxes, locations) {
+  const box = item.boxId ? boxes.find((b) => b.id === item.boxId && !b.deleted) : undefined;
+  const placeId = box ? box.locationId : item.locationId;
+  return { box, place: locations.find((l) => l.id === placeId && !l.deleted) };
+}
+
+export const whereLabel = ({ box, place }) => {
+  if (box) return [boxLabel(box), place?.name].filter(Boolean).join(", ");
+  return place ? `${place.name} (luzem)` : "Bez miejsca";
+};
+
+/** Wybór z listy „Gdzie” jako tekst: "b:id" – skrzynia, "l:id" – luzem w miejscu, "" – nigdzie. */
+export const spotKey = ({ box, place }) => (box ? `b:${box.id}` : place ? `l:${place.id}` : "");
+export const spotFrom = (key) => ({
+  boxId: key.startsWith("b:") ? key.slice(2) : "",
+  locationId: key.startsWith("l:") ? key.slice(2) : "",
+});
+
+/** Lista „Gdzie”: przy każdym miejscu najpierw „luzem”, potem jego skrzynie. */
+export function spotOptions(boxes, locations) {
+  const places = locations.filter((l) => !l.deleted).sort((a, b) => compareText(a.name, b.name));
+  const sorted = boxes.filter((b) => !b.deleted).sort((a, b) => compareText(boxLabel(a), boxLabel(b)));
+  const known = new Set(places.map((l) => l.id));
+  return [
+    ["", "Bez miejsca"],
+    ...places.flatMap((l) => [
+      [`l:${l.id}`, `${l.name} (luzem)`],
+      ...sorted.filter((b) => b.locationId === l.id).map((b) => [`b:${b.id}`, `${l.name} › ${boxLabel(b)}`]),
+    ]),
+    ...sorted.filter((b) => !known.has(b.locationId)).map((b) => [`b:${b.id}`, boxLabel(b)]),
+  ];
+}
+
+/** Istniejące miejsce o tej samej nazwie. */
+export const placeNamed = (locations, name) =>
+  locations.find((l) => !l.deleted && plain(l.name.trim()) === plain(name.trim()));
+
+const spotOf = (x) => ({ boxId: x.boxId, locationId: x.boxId ? "" : x.locationId });
+const sameSpot = (a, b) => a.boxId === b.boxId && spotOf(a).locationId === spotOf(b).locationId;
+const from = (x) => ({ fromBox: x.boxId, fromLocation: spotOf(x).locationId });
+const to = (x) => ({ toBox: x.boxId, toLocation: spotOf(x).locationId });
 
 /** Nieusunięte rzeczy pasujące do zapytania; najpierw te, w których pasuje sama nazwa. */
 export function searchItems(items, boxes, locations, query) {
-  const boxById = new Map(boxes.map((b) => [b.id, b]));
-  const locationById = new Map(locations.map((l) => [l.id, l]));
   const found = [];
   for (const item of items) {
     if (item.deleted) continue;
-    const box = boxById.get(item.boxId);
-    const place = locationById.get(box?.locationId);
+    const { box, place } = whereIs(item, boxes, locations);
     const all = [
       item.name, item.category, item.brand, item.model, ...item.tags, item.notes,
       box?.code ?? "", box?.name ?? "", place?.name ?? "",
@@ -84,7 +126,7 @@ export function readItemForm(raw) {
   if (raw.price.trim() && price === null) return { error: `Cena „${raw.price}” nie jest liczbą` };
   return {
     form: {
-      boxId: raw.boxId, name: raw.name.trim(), category: raw.category.trim(), quantity, unit: raw.unit,
+      boxId: raw.boxId, locationId: raw.locationId, name: raw.name.trim(), category: raw.category.trim(), quantity, unit: raw.unit,
       tags: parseTags(raw.tags), brand: raw.brand.trim(), model: raw.model.trim(),
       boughtDate: raw.boughtDate, price, notes: raw.notes.trim(),
     },
@@ -115,7 +157,7 @@ const update = (col, id, data) => ({ op: "update", col, id, data });
 const touch = (ctx) => ({ updatedAt: NOW, updatedBy: ctx.by });
 
 const history = (ctx, item, type, extra = {}) => set(COLLECTIONS.HISTORY, ctx.newId(), {
-  itemId: item.id, itemName: item.name, type, fromBox: "", toBox: "", qty: item.quantity, ...extra,
+  itemId: item.id, itemName: item.name, type, fromBox: "", toBox: "", fromLocation: "", toLocation: "", qty: item.quantity, ...extra,
   by: ctx.by, date: NOW,
 });
 
@@ -157,14 +199,14 @@ export function saveItem(before, form, photo, ctx, items) {
     return [
       ...writes,
       set(COLLECTIONS.ITEMS, id, { photo: "", ...form, ...fields, deleted: false, createdAt: NOW, ...touch(ctx) }),
-      history(ctx, { ...form, id }, MOVES.ADDED, { toBox: form.boxId }),
+      history(ctx, { ...form, id }, MOVES.ADDED, to(form)),
     ];
   }
   const changes = { ...diff(before, form), ...fields };
   if (!Object.keys(changes).length) return [];
   const now = { ...form, id: before.id };
-  if ("boxId" in changes) {
-    writes.push(history(ctx, now, MOVES.MOVED, { fromBox: before.boxId, toBox: form.boxId }));
+  if (!sameSpot(before, form)) {
+    writes.push(history(ctx, now, MOVES.MOVED, { ...from(before), ...to(form) }));
   }
   if ("quantity" in changes) {
     const delta = round(form.quantity - before.quantity);
@@ -184,28 +226,29 @@ export function changeQuantity(item, by, ctx) {
   ];
 }
 
-export const moveItems = (items, boxId, ctx) => items.filter((i) => i.boxId !== boxId).flatMap((item) => [
-  update(COLLECTIONS.ITEMS, item.id, { boxId, ...touch(ctx) }),
-  history(ctx, item, MOVES.MOVED, { fromBox: item.boxId, toBox: boxId }),
+/** spot = { boxId, locationId } z funkcji spotFrom. */
+export const moveItems = (items, spot, ctx) => items.filter((i) => !sameSpot(i, spot)).flatMap((item) => [
+  update(COLLECTIONS.ITEMS, item.id, { ...spotOf(spot), ...touch(ctx) }),
+  history(ctx, item, MOVES.MOVED, { ...from(item), ...to(spot) }),
 ]);
 
 const sameThing = (a, b) =>
   ["name", "category", "unit", "brand", "model"].every((k) => plain(a[k].trim()) === plain(b[k].trim()));
 
-/** Część sztuk: dolicza do takiej samej rzeczy w skrzyni docelowej albo zakłada tam nowy wpis. */
-export function movePart(item, qty, boxId, ctx, items) {
-  if (boxId === item.boxId || qty <= 0) return [];
-  if (qty >= item.quantity) return moveItems([item], boxId, ctx);
-  const twin = items.find((i) => !i.deleted && i.id !== item.id && i.boxId === boxId && sameThing(i, item));
+/** Część sztuk: dolicza do takiej samej rzeczy w miejscu docelowym albo zakłada tam nowy wpis. */
+export function movePart(item, qty, spot, ctx, items) {
+  if (sameSpot(item, spot) || qty <= 0) return [];
+  if (qty >= item.quantity) return moveItems([item], spot, ctx);
+  const twin = items.find((i) => !i.deleted && i.id !== item.id && sameSpot(i, spot) && sameThing(i, item));
   const target = twin?.id ?? ctx.newId();
-  const moved = { fromBox: item.boxId, toBox: boxId, qty };
+  const moved = { ...from(item), ...to(spot), qty };
   const copy = Object.fromEntries(ITEM_FIELDS.map((k) => [k, item[k]]));
   return [
     update(COLLECTIONS.ITEMS, item.id, { quantity: inc(-qty), ...touch(ctx) }),
     twin
       ? update(COLLECTIONS.ITEMS, target, { quantity: inc(qty), ...touch(ctx) })
       : set(COLLECTIONS.ITEMS, target, {
-        ...copy, photo: item.photo, boxId, quantity: qty, deleted: false, createdAt: NOW, ...touch(ctx),
+        ...copy, photo: item.photo, ...spotOf(spot), quantity: qty, deleted: false, createdAt: NOW, ...touch(ctx),
       }),
     history(ctx, item, MOVES.MOVED, moved),
     history(ctx, { ...item, id: target }, MOVES.MOVED, moved),
@@ -214,15 +257,15 @@ export function movePart(item, qty, boxId, ctx, items) {
 
 export const trashItems = (items, ctx) => items.flatMap((item) => [
   update(COLLECTIONS.ITEMS, item.id, { deleted: true, ...touch(ctx) }),
-  history(ctx, item, MOVES.DELETED, { fromBox: item.boxId }),
+  history(ctx, item, MOVES.DELETED, from(item)),
 ]);
 
-/** Rzecz wraca do swojej skrzyni, a gdy skrzyni już nie ma – „Bez skrzyni”. */
-export function restoreItem(item, boxes, ctx) {
-  const boxId = boxes.some((b) => b.id === item.boxId && !b.deleted) ? item.boxId : "";
+/** Rzecz wraca do swojej skrzyni lub miejsca, a gdy już ich nie ma – „Bez miejsca”. */
+export function restoreItem(item, boxes, locations, ctx) {
+  const spot = spotFrom(spotKey(whereIs(item, boxes, locations)));
   return [
-    update(COLLECTIONS.ITEMS, item.id, { deleted: false, boxId, ...touch(ctx) }),
-    history(ctx, item, MOVES.RESTORED, { toBox: boxId }),
+    update(COLLECTIONS.ITEMS, item.id, { deleted: false, ...spot, ...touch(ctx) }),
+    history(ctx, item, MOVES.RESTORED, to(spot)),
   ];
 }
 
@@ -234,9 +277,12 @@ export function trashBox(box, items, ctx) {
   return [update(COLLECTIONS.BOXES, box.id, { deleted: true, ...touch(ctx) })];
 }
 
-export function trashLocation(location, boxes, ctx) {
-  const count = boxes.filter((b) => !b.deleted && b.locationId === location.id).length;
-  if (count) throw new Error(`W tym miejscu są skrzynie (${count}). Najpierw zmień im miejsce.`);
+export function trashLocation(location, boxes, items, ctx) {
+  const inside = boxes.filter((b) => !b.deleted && b.locationId === location.id).length;
+  const loose = items.filter((i) => !i.deleted && !i.boxId && i.locationId === location.id).length;
+  if (inside || loose) {
+    throw new Error(`To miejsce nie jest puste (skrzynie: ${inside}, rzeczy luzem: ${loose}). Najpierw je przenieś.`);
+  }
   return [update(COLLECTIONS.LOCATIONS, location.id, { deleted: true, ...touch(ctx) })];
 }
 
@@ -249,15 +295,19 @@ export const restoreLocation = (location, ctx) =>
   [update(COLLECTIONS.LOCATIONS, location.id, { deleted: false, ...touch(ctx) })];
 
 /** Opis wpisu historii dla człowieka. */
-export function historyText(entry, boxes) {
-  const label = (id) => boxLabel(boxes.find((b) => b.id === id));
+export function historyText(entry, boxes, locations) {
+  const label = (boxId, locationId) => {
+    const box = boxes.find((b) => b.id === boxId);
+    return box ? boxLabel(box) : whereLabel({ place: locations.find((l) => l.id === locationId) });
+  };
+  const target = label(entry.toBox, entry.toLocation);
   const qty = formatNumber(Math.abs(entry.qty));
   switch (entry.type) {
-    case MOVES.ADDED: return `Dodano ${qty} → ${label(entry.toBox)}`;
-    case MOVES.MOVED: return `Przeniesiono ${qty}: ${label(entry.fromBox)} → ${label(entry.toBox)}`;
+    case MOVES.ADDED: return `Dodano ${qty} → ${target}`;
+    case MOVES.MOVED: return `Przeniesiono ${qty}: ${label(entry.fromBox, entry.fromLocation)} → ${target}`;
     case MOVES.QUANTITY: return `Ilość ${entry.qty < 0 ? "−" : "+"}${qty}`;
     case MOVES.DELETED: return "Do kosza";
-    case MOVES.RESTORED: return `Przywrócono → ${label(entry.toBox)}`;
+    case MOVES.RESTORED: return `Przywrócono → ${target}`;
     default: return entry.type;
   }
 }
