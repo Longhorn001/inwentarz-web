@@ -1,6 +1,15 @@
 // „Co nowego” – nową wersję dopisuj na górze, przy każdym wydaniu.
 export const VERSIONS = [
   {
+    version: "0.3.1",
+    changes: [
+      "W edycji rzeczy i przy przenoszeniu wybierasz osobno miejsce i skrzynię.",
+      "Lista skrzyń pokazuje tylko te z wybranego miejsca.",
+      "Miejsce jest niebieskie, a skrzynia bursztynowa: na listach, w szczegółach i w formularzach.",
+      "Nazwę i notatki możesz podyktować, przycisk z mikrofonem jest przy polu.",
+    ],
+  },
+  {
     version: "0.3",
     changes: [
       "Rzecz może leżeć luzem w miejscu, np. w piwnicy, bez skrzyni.",

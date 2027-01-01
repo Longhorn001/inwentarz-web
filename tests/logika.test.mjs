@@ -162,15 +162,19 @@ test("rzecz luzem jest znajdowana po miejscu, a skrzynia ma pierwszeństwo", () 
   assert.equal(at({ ...drill, locationId: "garaz" }), "B3 · Wiertła, Piwnica");
   assert.equal(at({ ...board, locationId: "nie-ma" }), "Bez miejsca");
 });
-test("lista „Gdzie” jest ułożona według miejsc", () => {
-  const extra = [...boxes, boxFrom("x", { code: "X" }), boxFrom("y", { code: "Y", deleted: true })];
-  const options = L.spotOptions(extra, locations);
-  assert.deepEqual(options.map(([, label]) => label), [
-    "Bez miejsca", "Garaż (luzem)", "Garaż › G1 · Garaż", "Piwnica (luzem)", "Piwnica › B3 · Wiertła", "X",
-  ]);
-  assert.deepEqual(options.map(([key]) => L.spotFrom(key))[3], loose("piwnica"));
+test("skrzynie do wyboru zależą od miejsca", () => {
+  const extra = [...boxes, boxFrom("x", { code: "X" }), boxFrom("y", { code: "Y", locationId: "piwnica", deleted: true })];
+  assert.deepEqual(L.placeOptions(locations).map(([, label]) => label), ["Bez miejsca", "Garaż", "Piwnica"]);
+  assert.deepEqual(L.boxOptions(extra, locations, "piwnica"), [["l:piwnica", "Bez skrzyni (luzem)"], ["b:b3", "B3 · Wiertła"]]);
+  assert.deepEqual(L.boxOptions(extra, locations, ""), [["", "Bez skrzyni (luzem)"], ["b:x", "X"]]);
+  assert.deepEqual(L.spotFrom("l:piwnica"), loose("piwnica"));
   assert.deepEqual(L.spotFrom("b:b3"), inBox("b3"));
   assert.equal(L.spotKey(L.whereIs(board, boxes, locations)), "l:piwnica");
+});
+test("podyktowany tekst dopisuje się do pola", () => {
+  assert.equal(L.dictated("", " wiertło do betonu "), "Wiertło do betonu");
+  assert.equal(L.dictated("Wiertło ", "8 mm"), "Wiertło 8 mm");
+  assert.equal(L.dictated("Wiertło", " "), "Wiertło");
 });
 test("przenoszenie luzem zapisuje miejsce i czyści skrzynię", () => {
   const writes = run(() => L.moveItems([drill, board], loose("piwnica"), ctx));

@@ -7,6 +7,7 @@
   --muted: light-dark(#5e5e5e, #a8a8a8);
   --line: light-dark(#d5d3cf, #444444);
   --accent: light-dark(#8a5200, #f2a93b);
+  --place: light-dark(#0b6685, #7cc8e8);
   --on-accent: light-dark(#ffffff, #2b1a00);
   --bad: light-dark(#b3261e, #ff8a80);
 }
@@ -85,7 +86,20 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 600; }
 details[open] > :not(summary) { margin-bottom: 12px; }
 .counter button { width: 52px; min-height: 52px; padding: 0; font-size: 1.5rem; }
 .counter strong { min-width: 90px; text-align: center; font-size: 1.3rem; }
-.place { font-size: 1.15rem; font-weight: 600; color: var(--accent); }
+.place { font-size: 1.15rem; font-weight: 600; }
+/* Miejsce: niebieskie i zaokrąglone. Skrzynia: bursztynowa i kanciasta. */
+.tag { display: inline-block; padding: 1px 8px; font-weight: 600; }
+.tag.is-place { color: var(--place); background: color-mix(in srgb, var(--place) 14%, transparent); border-radius: 12px; }
+.tag.is-box { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 4px; }
+h2.is-place { color: var(--place); }
+button.name.is-box { color: var(--accent); }
+.field.is-place > span:first-child { color: var(--place); font-weight: 600; }
+.field.is-place select { border: 2px solid var(--place); }
+.field.is-box > span:first-child { color: var(--accent); font-weight: 600; }
+.field.is-box select { border: 2px solid var(--accent); }
+.dictate { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: end; }
+.dictate .error { grid-column: 1 / -1; }
+.dictate .error:empty { display: none; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; }
 dt { color: var(--muted); }
 dd { margin: 0; }

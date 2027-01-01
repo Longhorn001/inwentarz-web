@@ -52,26 +52,33 @@ export const whereLabel = ({ box, place }) => {
   return place ? `${place.name} (luzem)` : "Bez miejsca";
 };
 
-/** Wybór z listy „Gdzie” jako tekst: "b:id" – skrzynia, "l:id" – luzem w miejscu, "" – nigdzie. */
+/** Gdzie leży rzecz, jako tekst: "b:id" – skrzynia, "l:id" – luzem w miejscu, "" – nigdzie. */
 export const spotKey = ({ box, place }) => (box ? `b:${box.id}` : place ? `l:${place.id}` : "");
 export const spotFrom = (key) => ({
   boxId: key.startsWith("b:") ? key.slice(2) : "",
   locationId: key.startsWith("l:") ? key.slice(2) : "",
 });
 
-/** Lista „Gdzie”: przy każdym miejscu najpierw „luzem”, potem jego skrzynie. */
-export function spotOptions(boxes, locations) {
-  const places = locations.filter((l) => !l.deleted).sort((a, b) => compareText(a.name, b.name));
-  const sorted = boxes.filter((b) => !b.deleted).sort((a, b) => compareText(boxLabel(a), boxLabel(b)));
-  const known = new Set(places.map((l) => l.id));
+/** Lista „Miejsce”: id i nazwa. */
+export const placeOptions = (locations) => [
+  ["", "Bez miejsca"],
+  ...locations.filter((l) => !l.deleted).sort((a, b) => compareText(a.name, b.name)).map((l) => [l.id, l.name]),
+];
+
+/** Lista „Skrzynia” dla wybranego miejsca: najpierw luzem, potem jego skrzynie. Klucze jak w spotKey. */
+export function boxOptions(boxes, locations, placeId) {
+  const inside = boxes.filter((b) => !b.deleted && (whereIs({ boxId: b.id }, boxes, locations).place?.id ?? "") === placeId);
   return [
-    ["", "Bez miejsca"],
-    ...places.flatMap((l) => [
-      [`l:${l.id}`, `${l.name} (luzem)`],
-      ...sorted.filter((b) => b.locationId === l.id).map((b) => [`b:${b.id}`, `${l.name} › ${boxLabel(b)}`]),
-    ]),
-    ...sorted.filter((b) => !known.has(b.locationId)).map((b) => [`b:${b.id}`, boxLabel(b)]),
+    [placeId ? `l:${placeId}` : "", "Bez skrzyni (luzem)"],
+    ...inside.sort((a, b) => compareText(boxLabel(a), boxLabel(b))).map((b) => [`b:${b.id}`, boxLabel(b)]),
   ];
+}
+
+/** Podyktowany tekst dopisany do pola; pierwsza litera pustego pola jest wielka. */
+export function dictated(before, spoken) {
+  const text = spoken.trim();
+  if (!text) return before;
+  return before.trim() ? `${before.trimEnd()} ${text}` : text[0].toUpperCase() + text.slice(1);
 }
 
 /** Istniejące miejsce o tej samej nazwie. */

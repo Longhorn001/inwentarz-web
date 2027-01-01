@@ -33,6 +33,7 @@ function type(el, value) {
     el.value = option.value;
   } else el.value = value;
   el.dispatchEvent(new window.Event("input", { bubbles: true }));
+  el.dispatchEvent(new window.Event("change", { bubbles: true }));
 }
 const names = () => [...root.querySelectorAll("tbody .col-name")].map((x) => x.textContent);
 const search = (value) => type(root.querySelector("input[type=search]"), value);
@@ -79,7 +80,8 @@ test("miejsce, skrzynia z ostrzeżeniem o kodzie i rzecz", async () => {
   await click("Zapisz");
   assert.match(text(), /Wpisz nazwę rzeczy/);
   type(control("Nazwa"), "Wiertło 8 mm");
-  type(control("Gdzie"), "Piwnica › B3 · Wiertła");
+  type(control("Miejsce"), "Piwnica");
+  type(control("Skrzynia"), "B3 · Wiertła");
   type(control("Ilość"), "5");
   await click("Zapisz");
   assert.equal(page.querySelector("dialog"), null);
@@ -107,8 +109,9 @@ test("ilość, przeniesienie części i historia", async () => {
   assert.match(scope().textContent, /Ilość \+1/);
   await click("Przenieś");
   await click("Zapisz");
-  assert.match(text(), /Wybierz miejsce lub skrzynię/);
-  type(control("Dokąd"), "Piwnica › G1 · Zapas");
+  assert.match(text(), /Wybierz miejsce/);
+  type(control("Miejsce"), "Piwnica");
+  type(control("Skrzynia"), "G1 · Zapas");
   type(control("Ile"), "2");
   await click("Zapisz");
   const rows = [...root.querySelectorAll("tbody tr")].map((r) => r.textContent);
@@ -134,7 +137,8 @@ test("zaznaczone rzeczy przenoszą się razem, a pełnej skrzyni nie da się usu
   await click("Rzeczy");
   root.querySelector('[aria-label="Zaznacz wszystkie"]').click();
   await click("Przenieś do…");
-  type(control("Dokąd"), "Piwnica › B3 · Wiertła");
+  type(control("Miejsce"), "Piwnica");
+  type(control("Skrzynia"), "B3 · Wiertła");
   await click("Zapisz");
   await click("Skrzynie");
   root.querySelector('[aria-label="Edytuj skrzynię G1 · Zapas"]').click();
@@ -178,10 +182,58 @@ test("rzecz luzem w nowym miejscu, dodanym w formularzu", async () => {
   root.querySelector('[aria-label="Pokaż rzeczy luzem: Strych"]').click();
   assert.deepEqual(names(), ["Deska do prasowania"]);
   await click("Dodaj rzecz");
-  assert.equal(control("Gdzie").selectedOptions[0].textContent, "Strych (luzem)");
+  assert.equal(control("Miejsce").selectedOptions[0].textContent, "Strych");
+  assert.equal(control("Skrzynia").closest("label").hidden, true);
+  assert.match(scope().textContent, /W tym miejscu nie ma skrzyń/);
   await click("Zamknij");
   await click("Pokaż wszystkie");
   assert.equal(names().length, 3);
+});
+
+test("edycja: zmiana miejsca wyjmuje ze skrzyni, a przeniesienie w to samo miejsce jest odrzucone", async () => {
+  await click("Wiertło 8 mm");
+  const before = scope().querySelector(".place").textContent;
+  await click("Edytuj");
+  assert.equal(control("Miejsce").selectedOptions[0].textContent, "Piwnica");
+  type(control("Skrzynia"), "B3 · Wiertła");
+  type(control("Miejsce"), "Strych");
+  await click("Zapisz");
+  const row = () => [...root.querySelectorAll("tbody tr")].map((r) => r.textContent);
+  assert.ok(row().some((r) => /Wiertło 8 mm.*Strych \(luzem\)/.test(r)), `${before}: ${row().join("|")}`);
+  [...root.querySelectorAll("tbody tr")].find((r) => /Wiertło.*Strych/.test(r.textContent)).querySelector("button").click();
+  await click("Przenieś");
+  type(control("Miejsce"), "Strych");
+  await click("Zapisz");
+  assert.match(scope().textContent, /Rzecz już tam leży/);
+  type(control("Miejsce"), "Piwnica");
+  type(control("Skrzynia"), "B3 · Wiertła");
+  await click("Zapisz");
+  assert.equal(page.querySelector("dialog"), null);
+  assert.ok(!row().some((r) => /Wiertło.*Strych/.test(r)));
+});
+
+test("dyktowanie dopisuje tekst do nazwy i pokazuje błąd", async () => {
+  let speech;
+  globalThis.Event = window.Event;
+  globalThis.SpeechRecognition = class {
+    start() { speech = this; }
+    stop() { this.onend(); }
+  };
+  await click("Dodaj rzecz");
+  const mic = () => scope().querySelector('[aria-label="Dyktuj: Nazwa"]');
+  mic().click();
+  assert.equal(speech.lang, "pl-PL");
+  assert.equal(mic().textContent, "Słucham…");
+  speech.onresult({ results: [[{ transcript: "poduszka pneumatyczna" }]] });
+  speech.onend();
+  assert.equal(control("Nazwa").value, "Poduszka pneumatyczna");
+  mic().click();
+  speech.onerror({ error: "not-allowed" });
+  speech.onend();
+  assert.match(scope().textContent, /nie ma dostępu do mikrofonu/);
+  assert.equal(mic().textContent, "🎤");
+  await click("Zamknij");
+  delete globalThis.SpeechRecognition;
 });
 
 test("bez sieci zapis jest widoczny od razu, a formularz się zamyka", async () => {

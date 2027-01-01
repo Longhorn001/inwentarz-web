@@ -15,12 +15,58 @@ const byName = (a, b) => L.compareText(a.name, b.name);
 
 const button = (label, onclick, kind = "", attrs = {}) =>
   h("button", { type: "button", class: kind, onclick, ...attrs }, label);
-const field = (label, control, hint) => h("label", { class: "field" }, h("span", {}, label), control, hint);
+const field = (label, control, hint, kind = "") => h("label", { class: `field ${kind}` }, h("span", {}, label), control, hint);
 const select = (options, value, attrs = {}) => {
   const el = h("select", attrs, options.map(([id, label]) => h("option", { value: id }, label)));
   el.value = value;
   return el;
 };
+
+const placeTag = (place) => h("span", { class: "tag is-place" }, place.name);
+const boxTag = (box) => h("span", { class: "tag is-box" }, L.boxLabel(box));
+/** To samo co L.whereLabel, ale z kolorami: miejsce, a po nim skrzynia. */
+const whereTags = ({ box, place }) => {
+  if (box) return [place && [placeTag(place), " › "], boxTag(box)];
+  return place ? [placeTag(place), " (luzem)"] : "Bez miejsca";
+};
+
+const SPEECH_ERRORS = {
+  "not-allowed": "Przeglądarka nie ma dostępu do mikrofonu. Zezwól na niego w ustawieniach strony.",
+  "no-speech": "Nic nie usłyszałem. Spróbuj jeszcze raz.",
+  network: "Dyktowanie wymaga internetu.",
+};
+/** Pole z przyciskiem dyktowania; w przeglądarce bez rozpoznawania mowy zostaje samo pole. */
+function dictation(label, control) {
+  const Speech = globalThis.SpeechRecognition ?? globalThis.webkitSpeechRecognition;
+  if (!Speech) return field(label, control);
+  const problem = h("span", { class: "error", role: "alert" });
+  let listening = null;
+  const show = () => {
+    mic.textContent = listening ? "Słucham…" : "🎤";
+    mic.setAttribute("aria-pressed", String(Boolean(listening)));
+  };
+  const mic = button("", () => {
+    if (listening) { listening.stop(); return; }
+    problem.textContent = "";
+    const speech = new Speech();
+    speech.lang = "pl-PL";
+    speech.onresult = (e) => {
+      control.value = L.dictated(control.value, e.results[0][0].transcript);
+      control.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    speech.onerror = (e) => { if (e.error !== "aborted") problem.textContent = SPEECH_ERRORS[e.error] ?? `Dyktowanie nie powiodło się: ${e.error}`; };
+    speech.onend = () => { listening = null; show(); };
+    try {
+      speech.start();
+      listening = speech;
+    } catch (e) {
+      problem.textContent = `Dyktowanie nie powiodło się: ${reason(e)}`;
+    }
+    show();
+  }, "", { "aria-label": `Dyktuj: ${label}`, title: "Dyktuj" });
+  show();
+  return h("div", { class: "dictate" }, field(label, control), mic, problem);
+}
 
 /** data – firebase.js albo atrapa. Zwraca { el, update(info), destroy() }. */
 export function createStorage({ data, householdId, user, onSignOut }) {
@@ -39,7 +85,6 @@ export function createStorage({ data, householdId, user, onSignOut }) {
 
   const where = (item) => L.whereIs(item, storage.boxes, storage.locations);
   const placeOf = (box) => storage.locations.find((l) => l.id === box.locationId && !l.deleted);
-  const spotOptions = () => L.spotOptions(storage.boxes, storage.locations);
 
   const notice = (text) => { message = text; render(); };
   /** Przygotowuje i wysyła zapis. Nie czeka na serwer: bez sieci zapis stoi w kolejce, a ekran już go widzi. */
@@ -185,9 +230,23 @@ export function createStorage({ data, householdId, user, onSignOut }) {
     }, { dirty: () => changed });
   }
 
-  /** Lista „Gdzie” z możliwością dodania miejsca bez wychodzenia z formularza. */
-  function spotField(label, options, value) {
-    const list = select(options, value);
+  /** Dwie listy: miejsce, a pod nim skrzynie z tego miejsca. value – klucz z L.spotKey albo null, gdy nic nie wybrano. */
+  function spotField(value) {
+    const at = value === null ? null : L.whereIs(L.spotFrom(value), storage.boxes, storage.locations);
+    const places = select([...(at ? [] : [["-", "Wybierz miejsce…"]]), ...L.placeOptions(storage.locations)], at ? at.place?.id ?? "" : "-");
+    const boxes = select([], "");
+    const boxField = field("Skrzynia", boxes, null, "is-box");
+    const noBoxes = h("p", { class: "muted" }, "W tym miejscu nie ma skrzyń, rzecz będzie leżeć luzem.");
+    const showBoxes = (key) => {
+      const options = places.value === "-" ? [] : L.boxOptions(storage.boxes, storage.locations, places.value);
+      fill(boxes, options.map(([id, label]) => h("option", { value: id }, label)));
+      if (options.length) boxes.value = key ?? options[0][0];
+      boxField.hidden = options.length < 2;
+      noBoxes.hidden = options.length !== 1 || !places.value;
+    };
+    places.addEventListener("change", () => showBoxes());
+    showBoxes(at && L.spotKey(at));
+
     const name = h("input", { type: "text", placeholder: "np. Strych", "aria-label": "Nazwa nowego miejsca" });
     const problem = h("span", { class: "error", role: "alert" });
     const add = () => {
@@ -203,18 +262,19 @@ export function createStorage({ data, householdId, user, onSignOut }) {
         });
         if (!saved) { problem.textContent = message; return; }
       }
-      const key = `l:${id}`;
-      if (![...list.options].some((o) => o.value === key)) {
-        list.append(h("option", { value: key }, `${name.value.trim()} (luzem)`));
-      }
-      list.value = key;
+      if (![...places.options].some((o) => o.value === id)) places.append(h("option", { value: id }, name.value.trim()));
+      places.value = id;
+      showBoxes();
       name.value = "";
       extra.hidden = true;
     };
     name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
     const extra = h("div", { hidden: true }, h("div", { class: "row" }, h("div", { class: "grow" }, name), button("Dodaj miejsce", add)), problem);
     const more = button("+ Nowe miejsce", () => { extra.hidden = !extra.hidden; if (!extra.hidden) name.focus(); }, "link");
-    return { list, nodes: [field(label, list), h("div", {}, more, extra)] };
+    return {
+      value: () => (places.value === "-" ? null : boxes.value),
+      nodes: [field("Miejsce", places, null, "is-place"), h("div", {}, more, extra), boxField, noBoxes],
+    };
   }
 
   function openItemForm(item, spot = "") {
@@ -238,13 +298,13 @@ export function createStorage({ data, householdId, user, onSignOut }) {
         tags: input(start.tags.join(", ")),
         notes: h("textarea", { rows: "3" }, start.notes),
       };
-      const place = spotField("Gdzie", spotOptions(), L.spotKey(where(start)));
+      const place = spotField(L.spotKey(where(start)));
       const picture = photoField(start.photo);
       const extra = start.brand || start.model || start.boughtDate || start.price !== null || start.tags.length || start.notes;
       return {
         photo: picture,
         nodes: [
-          field("Nazwa", f.name),
+          dictation("Nazwa", f.name),
           place.nodes,
           h("div", { class: "pair" }, field("Ilość", f.quantity), field("Jednostka", f.unit)),
           field("Kategoria", f.category),
@@ -254,11 +314,11 @@ export function createStorage({ data, householdId, user, onSignOut }) {
             h("div", { class: "pair" }, field("Marka", f.brand), field("Model", f.model)),
             h("div", { class: "pair" }, field("Data zakupu", f.boughtDate), field("Cena (zł)", f.price)),
             field("Tagi (po przecinku)", f.tags),
-            field("Notatki", f.notes)),
+            dictation("Notatki", f.notes)),
         ],
         submit: async () => {
           const raw = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value]));
-          const { form, error } = L.readItemForm({ ...raw, ...L.spotFrom(place.list.value) });
+          const { form, error } = L.readItemForm({ ...raw, ...L.spotFrom(place.value()) });
           if (error) return error;
           const newPhoto = await picture.value();
           return save(() => L.saveItem(item, form, newPhoto, ctx, storage.items)) ? null : message;
@@ -287,7 +347,7 @@ export function createStorage({ data, householdId, user, onSignOut }) {
       const picture = photoField(start.photo);
       return {
         photo: picture,
-        nodes: [field("Kod", code, warning), field("Nazwa", name), field("Miejsce", place), field("Notatki", notes), picture.el],
+        nodes: [field("Kod", code, warning), field("Nazwa", name), field("Miejsce", place, null, "is-place"), field("Notatki", notes), picture.el],
         submit: async () => {
           const form = { locationId: place.value, code: code.value.trim(), name: name.value.trim(), notes: notes.value.trim() };
           if (!form.code && !form.name) return "Wpisz kod albo nazwę skrzyni";
@@ -319,19 +379,21 @@ export function createStorage({ data, householdId, user, onSignOut }) {
   function openMove(items) {
     const single = items.length === 1 ? items[0] : null;
     openForm(single ? `Przenieś: ${single.name}` : `Przenieś rzeczy (${items.length})`, () => {
-      const target = spotField("Dokąd", [["-", "Wybierz miejsce lub skrzynię…"], ...spotOptions()], "-");
+      const target = spotField(null);
       const qty = h("input", { type: "text", inputmode: "decimal" });
       if (single) qty.value = L.formatNumber(single.quantity);
       return {
-        nodes: [target.nodes, single && field(`Ile (z ${amount(single)})`, qty)],
+        nodes: [single && h("p", {}, "Teraz: ", whereTags(where(single))), target.nodes, single && field(`Ile (z ${amount(single)})`, qty)],
         submit: async () => {
-          if (target.list.value === "-") return "Wybierz miejsce lub skrzynię";
-          const spot = L.spotFrom(target.list.value);
+          const key = target.value();
+          if (key === null) return "Wybierz miejsce";
+          const spot = L.spotFrom(key);
           const now = storage.items.filter((i) => !i.deleted && items.some((x) => x.id === i.id));
           if (!single) return save(() => L.moveItems(now, spot, ctx)) ? null : message;
           const count = L.parseNumber(qty.value);
           if (!count) return `Ilość „${qty.value}” nie jest liczbą większą od zera`;
           if (!now.length) return "Tej rzeczy już nie ma w magazynie";
+          if (key === L.spotKey(where(now[0]))) return "Rzecz już tam leży. Wybierz inne miejsce albo skrzynię";
           return save(() => L.movePart(now[0], count, spot, ctx, storage.items)) ? null : message;
         },
       };
@@ -349,7 +411,7 @@ export function createStorage({ data, householdId, user, onSignOut }) {
       return [
         photo(item.photo, "big"),
         h("h1", {}, item.name),
-        h("p", { class: "place" }, L.whereLabel(where(item))),
+        h("p", { class: "place" }, whereTags(where(item))),
         h("div", { class: "row counter" },
           button("−", () => save(() => L.changeQuantity(item, -1, ctx)), "", { "aria-label": "Zmniejsz ilość", "data-key": "minus", disabled: item.quantity <= 0 }),
           h("strong", {}, amount(item)),
@@ -415,7 +477,7 @@ export function createStorage({ data, householdId, user, onSignOut }) {
       : h("section", {}, h("h2", {}, "Nic nie pasuje"), h("p", {}, "Tej rzeczy nie ma w magazynie."));
     return [
       spotFilter !== null && h("div", { class: "row" },
-        h("strong", {}, L.whereLabel(where(L.spotFrom(spotFilter)))),
+        h("strong", {}, whereTags(where(L.spotFrom(spotFilter)))),
         button("Pokaż wszystkie", () => { spotFilter = null; render(); }, "link", { "data-key": "all" })),
       chosen.length > 0 && h("div", { class: "row bar" },
         h("strong", {}, `Zaznaczone: ${chosen.length}`),
@@ -438,7 +500,9 @@ export function createStorage({ data, householdId, user, onSignOut }) {
           h("td", {}, photo(item.photo, "small")),
           COLUMNS.map(([key, , value]) => h("td", { class: `col-${key}` },
             key === "name" ? button(item.name, () => openItem(item.id), "name", { "data-key": `item-${item.id}` })
-              : key === "quantity" ? amount(item) : value(item))))))),
+              : key === "quantity" ? amount(item)
+                : key === "box" ? whereTags({ ...where(item), ...(where(item).box && { place: null }) })
+                  : key === "place" ? where(item).place && placeTag(where(item).place) : value(item))))))),
       list.length > 0 && h("p", { class: "muted" }, `Pozycji: ${list.length}`),
     ];
   }
@@ -459,11 +523,11 @@ export function createStorage({ data, householdId, user, onSignOut }) {
     const card = (box) => h("div", { class: "card" },
       photo(box.photo, "small"),
       h("div", { class: "grow" },
-        button(L.boxLabel(box), () => openContents(`b:${box.id}`), "name", { "data-key": `box-${box.id}` }),
+        button(L.boxLabel(box), () => openContents(`b:${box.id}`), "name is-box", { "data-key": `box-${box.id}` }),
         h("p", { class: "muted" }, `Pozycji: ${counts.get(`b:${box.id}`) ?? 0}${box.notes ? ` · ${box.notes}` : ""}`)),
       button("Edytuj", () => openBoxForm(box), "link", { "aria-label": `Edytuj skrzynię ${L.boxLabel(box)}`, "data-key": `edit-${box.id}` }));
     const group = (title, list, location) => h("section", {},
-      h("div", { class: "row" }, h("h2", { class: "grow" }, title),
+      h("div", { class: "row" }, h("h2", { class: location ? "grow is-place" : "grow" }, title),
         location && button("Edytuj", () => openLocationForm(location), "link", { "aria-label": `Edytuj miejsce ${title}`, "data-key": `edit-${location.id}` })),
       location?.notes && h("p", { class: "muted" }, location.notes),
       location && counts.has(`l:${location.id}`) && h("div", { class: "row" },
